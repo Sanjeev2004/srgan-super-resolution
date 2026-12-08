@@ -84,11 +84,16 @@ compared to the vanilla GAN objective.
 - **Evaluation benchmarks:** Set5, Set14, BSD100 (standard SR benchmarks).
   Planned stretch: TextZoom, to measure OCR accuracy before/after SR.
 
-Download everything with:
+Download DIV2K with:
 
 ```bash
 python scripts/download_data.py --out data
 ```
+
+That fetches DIV2K train/validation only. The Set5/Set14/BSD100 benchmark
+images are not bundled — download them from the standard SR benchmark page
+and put the PNGs under `data/benchmarks/Set5/`, `data/benchmarks/Set14/`
+and `data/benchmarks/BSD100/` before running evaluation.
 
 ---
 
@@ -113,6 +118,10 @@ python scripts/train_stage1.py --config configs/default.yaml
 python scripts/train_stage2.py --config configs/default.yaml --init checkpoints/stage1_best.pt
 ```
 
+Checkpoints: each stage saves `stage{1,2}_last.pt` after every epoch and
+`stage{1,2}_best.pt` at the end of training (the final-epoch weights — there
+is no validation-based selection, so treat "best" as "final").
+
 All hyperparameters live in `configs/default.yaml`. Training was run on
 Kaggle's free 2× T4 GPUs; the notebook in `notebooks/` reproduces the setup
 on Colab or Kaggle.
@@ -129,9 +138,11 @@ on Colab or Kaggle.
 python scripts/evaluate.py --checkpoint checkpoints/stage2_best.pt --benchmarks Set14 BSD100
 ```
 
-Metrics: **PSNR** and **SSIM** (distortion), **LPIPS** (perceptual similarity),
-compared against a bicubic-upscale baseline and the Stage 1 (L1-only) model,
-so the perception–distortion tradeoff is visible in numbers.
+Metrics: **PSNR** and windowed **SSIM** (distortion), plus **LPIPS**
+(perceptual similarity) when the `lpips` package is installed. Each run
+also reports the bicubic-upscale baseline on the same images. Run it once
+per checkpoint — `stage1_best.pt`, then `stage2_best.pt` — so the
+perception–distortion tradeoff is visible in numbers.
 
 | Model | Set14 PSNR | Set14 SSIM | Set14 LPIPS | BSD100 PSNR | BSD100 SSIM | BSD100 LPIPS |
 |---|---|---|---|---|---|---|
@@ -154,15 +165,19 @@ python scripts/infer.py --checkpoint checkpoints/stage2_best.pt --input photo.jp
 ONNX export (dynamic height/width):
 
 ```bash
-python scripts/export_onnx.py --checkpoint checkpoints/stage2_best.pt --output srgan.onnx
+python scripts/export_onnx.py --checkpoint checkpoints/stage2_best.pt --out srgan.onnx
 ```
 
 FastAPI service with tiled inference (large images are split into overlapping
 tiles so memory stays bounded):
 
+Build from the repository root (the Dockerfile copies `requirements.txt`,
+`src/` and `app/`), with `checkpoints/stage2_best.pt` present in the repo
+first — checkpoints are git-ignored, so a fresh clone has none:
+
 ```bash
-cd app && docker build -t srgan . && docker run -p 8000:8000 srgan
-# POST an image to /sr, get the 4x result back
+docker build -f app/Dockerfile -t srgan . && docker run -p 7860:7860 srgan
+# POST an image file to /upscale, get the 4x PNG back
 ```
 
 ---
@@ -174,7 +189,7 @@ src/
   models.py     Generator (16 residual blocks, PixelShuffle) + PatchGAN discriminator
   dataset.py    DIV2K patch sampling + realistic degradation pipeline
   losses.py     L1 + multi-scale VGG perceptual + RaGAN losses
-  metrics.py    PSNR / SSIM / LPIPS helpers
+  metrics.py    PSNR + windowed SSIM (LPIPS via the lpips package in evaluate.py)
 scripts/
   download_data.py   Fetch DIV2K
   train_stage1.py    L1 pre-training
