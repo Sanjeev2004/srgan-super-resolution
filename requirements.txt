@@ -10,3 +10,4 @@ onnxruntime
 fastapi
 uvicorn
 python-multipart
+onnxscript
